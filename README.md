@@ -56,7 +56,7 @@ N = muchos · 1 = uno · PK llave primaria · FK llave foránea · PF ambas
 
 ## Diagrama
 
-![Diagrama entidad-relación de la base restaurante: 20 tablas en 5 esquemas](docs/esquema_bd.png)
+![Diagrama entidad-relación de la base restaurante: 20 tablas en 5 esquemas](esquema_bd.png)
 
 La orden es el centro: une mesa, mesero y, si se identificó, al cliente; de ella salen el detalle (con el precio congelado), la cuenta, los pagos y el comprobante; cada cuenta queda dentro de un corte de caja. Las FK de `seguridad.usuario` y las de auditoría hacia gerente (quién aprobó o cambió algo) se marcan en la columna y no con línea, para no saturar el dibujo.
 
