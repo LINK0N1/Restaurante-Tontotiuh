@@ -1,4 +1,4 @@
-# Esquema de base de datos — InsantServiceMTH
+# Esquema de base de datos — Restaurante Tontotiuh
 
 Diseño de la base `restaurante` (SQL Server) para el sistema con cuatro tipos de usuario: **administrador**, **gerente**, **mesero** y **cliente**.
 
