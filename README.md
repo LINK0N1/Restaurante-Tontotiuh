@@ -1,4 +1,4 @@
-# InsantServiceMTH
+## Restaurante Tontotiuh
 
 Sistema de pedidos y cuentas para restaurante, con base de datos en **SQL Server** e interfaz de escritorio en **Python** (CustomTkinter).
 
