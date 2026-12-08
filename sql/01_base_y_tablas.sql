@@ -1,0 +1,349 @@
+-- ============================================================
+-- RESTAURANTE TONTOTIUH
+-- 01. Base de datos, esquemas y tablas
+-- ------------------------------------------------------------
+-- Ejecutar conectado como administrador (Windows Authentication o sa).
+-- OJO: si la base ya existe, este script la BORRA y la vuelve a crear.
+-- ============================================================
+
+USE master;
+GO
+
+IF EXISTS (SELECT * FROM sys.databases WHERE name = 'RestauranteTontotiuh')
+BEGIN
+    -- Saca a todos los que estén conectados para poder borrarla
+    ALTER DATABASE RestauranteTontotiuh SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE RestauranteTontotiuh;
+END
+GO
+
+CREATE DATABASE RestauranteTontotiuh;
+GO
+
+USE RestauranteTontotiuh;
+GO
+
+-- ------------------------------------------------------------
+-- ESQUEMAS
+-- ------------------------------------------------------------
+CREATE SCHEMA seguridad AUTHORIZATION dbo;      -- usuarios del sistema y bitácora del admin
+GO
+CREATE SCHEMA personal AUTHORIZATION dbo;       -- gerente, zonas, meseros, asistencias
+GO
+CREATE SCHEMA menu AUTHORIZATION dbo;           -- menús, platillos, historial de precios
+GO
+CREATE SCHEMA reservaciones AUTHORIZATION dbo;  -- clientes, mesas, reservaciones
+GO
+CREATE SCHEMA pedidos AUTHORIZATION dbo;        -- órdenes, cuentas, pagos, comprobantes, cortes
+GO
+
+-- ============================================================
+-- ESQUEMA personal
+-- ============================================================
+
+CREATE TABLE personal.zona
+(
+    id_zona  INT         NOT NULL IDENTITY,
+    nombre   VARCHAR(30) NOT NULL,
+    CONSTRAINT PK_zona PRIMARY KEY (id_zona),
+    CONSTRAINT UQ_zona_nombre UNIQUE (nombre)
+);
+
+CREATE TABLE personal.gerente
+(
+    id_gerente  INT           NOT NULL IDENTITY,
+    nombre      VARCHAR(50)   NOT NULL,
+    apellido    VARCHAR(50)   NOT NULL,
+    sucursal    VARCHAR(50)   NOT NULL,
+    sueldo      DECIMAL(10,2) NOT NULL,
+    CONSTRAINT PK_gerente PRIMARY KEY (id_gerente),
+    CONSTRAINT CHK_gerente_sueldo CHECK (sueldo >= 0)
+);
+
+CREATE TABLE personal.mesero
+(
+    id_mesero  INT           NOT NULL IDENTITY,
+    nombre     VARCHAR(50)   NOT NULL,
+    apellido   VARCHAR(50)   NOT NULL,
+    id_zona    INT           NOT NULL,
+    sueldo     DECIMAL(10,2) NOT NULL,
+    activo     BIT           NOT NULL CONSTRAINT DFT_mesero_activo DEFAULT (1),
+    CONSTRAINT PK_mesero PRIMARY KEY (id_mesero),
+    CONSTRAINT FK_mesero_zona FOREIGN KEY (id_zona) REFERENCES personal.zona (id_zona),
+    CONSTRAINT CHK_mesero_sueldo CHECK (sueldo >= 0)
+);
+
+-- Un registro por mesero por día: asistió, falta, retardo o permiso
+CREATE TABLE personal.asistencia
+(
+    id_asistencia   INT          NOT NULL IDENTITY,
+    id_mesero       INT          NOT NULL,
+    fecha           DATE         NOT NULL,
+    tipo            VARCHAR(10)  NOT NULL,
+    motivo          VARCHAR(200) NULL,
+    estado_permiso  VARCHAR(10)  NULL,      -- solo cuando tipo = 'permiso'
+    id_gerente      INT          NULL,      -- quién aprobó o rechazó
+    CONSTRAINT PK_asistencia PRIMARY KEY (id_asistencia),
+    CONSTRAINT FK_asistencia_mesero FOREIGN KEY (id_mesero) REFERENCES personal.mesero (id_mesero),
+    CONSTRAINT FK_asistencia_gerente FOREIGN KEY (id_gerente) REFERENCES personal.gerente (id_gerente),
+    CONSTRAINT UQ_asistencia_mesero_fecha UNIQUE (id_mesero, fecha),
+    CONSTRAINT CHK_asistencia_tipo CHECK (tipo IN ('asistio', 'falta', 'retardo', 'permiso')),
+    CONSTRAINT CHK_asistencia_estado CHECK (estado_permiso IN ('pendiente', 'aprobado', 'rechazado'))
+);
+
+CREATE TABLE personal.historial_sueldo
+(
+    id_hist_sueldo   INT           NOT NULL IDENTITY,
+    id_mesero        INT           NOT NULL,
+    sueldo_anterior  DECIMAL(10,2) NOT NULL,
+    sueldo_nuevo     DECIMAL(10,2) NOT NULL,
+    fecha            DATETIME      NOT NULL CONSTRAINT DFT_hist_sueldo_fecha DEFAULT (GETDATE()),
+    id_gerente       INT           NOT NULL,
+    CONSTRAINT PK_historial_sueldo PRIMARY KEY (id_hist_sueldo),
+    CONSTRAINT FK_hist_sueldo_mesero FOREIGN KEY (id_mesero) REFERENCES personal.mesero (id_mesero),
+    CONSTRAINT FK_hist_sueldo_gerente FOREIGN KEY (id_gerente) REFERENCES personal.gerente (id_gerente)
+);
+
+-- ============================================================
+-- ESQUEMA menu
+-- ============================================================
+
+CREATE TABLE menu.menu
+(
+    id_menu        INT         NOT NULL IDENTITY,
+    nombre         VARCHAR(60) NOT NULL,
+    estado         VARCHAR(10) NOT NULL CONSTRAINT DFT_menu_estado DEFAULT ('borrador'),
+    vigente_desde  DATE        NULL,       -- se llena al aprobarlo
+    id_gerente     INT         NULL,       -- quién lo aprobó o rechazó
+    CONSTRAINT PK_menu PRIMARY KEY (id_menu),
+    CONSTRAINT FK_menu_gerente FOREIGN KEY (id_gerente) REFERENCES personal.gerente (id_gerente),
+    CONSTRAINT CHK_menu_estado CHECK (estado IN ('borrador', 'aprobado', 'rechazado'))
+);
+
+CREATE TABLE menu.platillo
+(
+    id_platillo  INT           NOT NULL IDENTITY,
+    id_menu      INT           NOT NULL,
+    categoria    VARCHAR(50)   NOT NULL,
+    nombre       VARCHAR(100)  NOT NULL,
+    descripcion  VARCHAR(MAX)  NULL,
+    precio       DECIMAL(10,2) NOT NULL,
+    activo       BIT           NOT NULL CONSTRAINT DFT_platillo_activo DEFAULT (1),
+    CONSTRAINT PK_platillo PRIMARY KEY (id_platillo),
+    CONSTRAINT FK_platillo_menu FOREIGN KEY (id_menu) REFERENCES menu.menu (id_menu),
+    CONSTRAINT CHK_platillo_precio CHECK (precio > 0)
+);
+
+CREATE TABLE menu.historial_precio
+(
+    id_hist_precio   INT           NOT NULL IDENTITY,
+    id_platillo      INT           NOT NULL,
+    precio_anterior  DECIMAL(10,2) NOT NULL,
+    precio_nuevo     DECIMAL(10,2) NOT NULL,
+    fecha            DATETIME      NOT NULL CONSTRAINT DFT_hist_precio_fecha DEFAULT (GETDATE()),
+    id_gerente       INT           NOT NULL,
+    CONSTRAINT PK_historial_precio PRIMARY KEY (id_hist_precio),
+    CONSTRAINT FK_hist_precio_platillo FOREIGN KEY (id_platillo) REFERENCES menu.platillo (id_platillo),
+    CONSTRAINT FK_hist_precio_gerente FOREIGN KEY (id_gerente) REFERENCES personal.gerente (id_gerente)
+);
+
+-- ============================================================
+-- ESQUEMA reservaciones
+-- ============================================================
+
+CREATE TABLE reservaciones.cliente
+(
+    id_cliente      INT          NOT NULL IDENTITY,
+    nombre          VARCHAR(50)  NOT NULL,
+    apellido        VARCHAR(50)  NOT NULL,
+    telefono        VARCHAR(15)  NULL,
+    email           VARCHAR(100) NOT NULL,
+    rfc             VARCHAR(13)  NULL,     -- datos fiscales, solo para factura
+    razon_social    VARCHAR(150) NULL,
+    regimen_fiscal  VARCHAR(3)   NULL,
+    cp_fiscal       CHAR(5)      NULL,
+    CONSTRAINT PK_cliente PRIMARY KEY (id_cliente),
+    CONSTRAINT UQ_cliente_email UNIQUE (email)
+);
+
+-- El estado (libre / reservada / ocupada) NO se guarda: lo calcula la vista vw_estado_mesas
+CREATE TABLE reservaciones.mesa
+(
+    id_mesa      INT NOT NULL IDENTITY,
+    numero_mesa  INT NOT NULL,
+    id_zona      INT NOT NULL,
+    capacidad    INT NOT NULL,
+    CONSTRAINT PK_mesa PRIMARY KEY (id_mesa),
+    CONSTRAINT UQ_mesa_numero UNIQUE (numero_mesa),
+    CONSTRAINT FK_mesa_zona FOREIGN KEY (id_zona) REFERENCES personal.zona (id_zona),
+    CONSTRAINT CHK_mesa_capacidad CHECK (capacidad > 0)
+);
+
+CREATE TABLE reservaciones.reservacion
+(
+    id_reservacion  INT         NOT NULL IDENTITY,
+    id_cliente      INT         NOT NULL,
+    id_mesa         INT         NOT NULL,
+    fecha_hora      DATETIME    NOT NULL,
+    num_personas    INT         NOT NULL,
+    estado          VARCHAR(10) NOT NULL CONSTRAINT DFT_reservacion_estado DEFAULT ('confirmada'),
+    creada          DATETIME    NOT NULL CONSTRAINT DFT_reservacion_creada DEFAULT (GETDATE()),
+    CONSTRAINT PK_reservacion PRIMARY KEY (id_reservacion),
+    CONSTRAINT FK_reservacion_cliente FOREIGN KEY (id_cliente) REFERENCES reservaciones.cliente (id_cliente),
+    CONSTRAINT FK_reservacion_mesa FOREIGN KEY (id_mesa) REFERENCES reservaciones.mesa (id_mesa),
+    CONSTRAINT CHK_reservacion_personas CHECK (num_personas > 0),
+    CONSTRAINT CHK_reservacion_estado CHECK (estado IN ('pendiente', 'confirmada', 'cancelada', 'cumplida'))
+);
+
+-- ============================================================
+-- ESQUEMA pedidos
+-- ============================================================
+
+CREATE TABLE pedidos.forma_pago
+(
+    id_forma_pago  INT         NOT NULL IDENTITY,
+    descripcion    VARCHAR(50) NOT NULL,
+    CONSTRAINT PK_forma_pago PRIMARY KEY (id_forma_pago)
+);
+
+CREATE TABLE pedidos.corte_caja
+(
+    id_corte        INT           NOT NULL IDENTITY,
+    fecha           DATE          NOT NULL,
+    id_gerente      INT           NOT NULL,
+    total_efectivo  DECIMAL(10,2) NOT NULL,
+    total_tarjeta   DECIMAL(10,2) NOT NULL,
+    total_propinas  DECIMAL(10,2) NOT NULL,
+    num_ordenes     INT           NOT NULL,
+    cerrado_en      DATETIME      NOT NULL CONSTRAINT DFT_corte_cerrado DEFAULT (GETDATE()),
+    CONSTRAINT PK_corte_caja PRIMARY KEY (id_corte),
+    CONSTRAINT UQ_corte_fecha UNIQUE (fecha),
+    CONSTRAINT FK_corte_gerente FOREIGN KEY (id_gerente) REFERENCES personal.gerente (id_gerente)
+);
+
+CREATE TABLE pedidos.orden
+(
+    id_orden      INT         NOT NULL IDENTITY,
+    id_mesa       INT         NOT NULL,
+    id_mesero     INT         NOT NULL,
+    id_cliente    INT         NULL,        -- solo si el cliente se identificó
+    num_personas  INT         NOT NULL,
+    origen        VARCHAR(10) NOT NULL,
+    estado        VARCHAR(10) NOT NULL CONSTRAINT DFT_orden_estado DEFAULT ('abierta'),
+    fecha         DATETIME    NOT NULL CONSTRAINT DFT_orden_fecha DEFAULT (GETDATE()),
+    CONSTRAINT PK_orden PRIMARY KEY (id_orden),
+    CONSTRAINT FK_orden_mesa FOREIGN KEY (id_mesa) REFERENCES reservaciones.mesa (id_mesa),
+    CONSTRAINT FK_orden_mesero FOREIGN KEY (id_mesero) REFERENCES personal.mesero (id_mesero),
+    CONSTRAINT FK_orden_cliente FOREIGN KEY (id_cliente) REFERENCES reservaciones.cliente (id_cliente),
+    CONSTRAINT CHK_orden_personas CHECK (num_personas > 0),
+    CONSTRAINT CHK_orden_origen CHECK (origen IN ('mesero', 'cliente')),
+    CONSTRAINT CHK_orden_estado CHECK (estado IN ('abierta', 'pagada', 'cancelada'))
+);
+
+-- precio_unitario guarda el precio del momento: si el gerente cambia un precio, las cuentas viejas no cambian
+CREATE TABLE pedidos.detalle_orden
+(
+    id_orden         INT           NOT NULL,
+    id_platillo      INT           NOT NULL,
+    cantidad         INT           NOT NULL,
+    precio_unitario  DECIMAL(10,2) NOT NULL,
+    CONSTRAINT PK_detalle_orden PRIMARY KEY (id_orden, id_platillo),
+    CONSTRAINT FK_detalle_orden FOREIGN KEY (id_orden) REFERENCES pedidos.orden (id_orden),
+    CONSTRAINT FK_detalle_platillo FOREIGN KEY (id_platillo) REFERENCES menu.platillo (id_platillo),
+    CONSTRAINT CHK_detalle_cantidad CHECK (cantidad > 0)
+);
+
+CREATE TABLE pedidos.cuenta
+(
+    id_cuenta        INT           NOT NULL IDENTITY,
+    id_orden         INT           NOT NULL,
+    subtotal         DECIMAL(10,2) NOT NULL,
+    descuento_pct    INT           NOT NULL,
+    monto_descuento  DECIMAL(10,2) NOT NULL,
+    propina_pct      INT           NOT NULL,
+    monto_propina    DECIMAL(10,2) NOT NULL,
+    total            DECIMAL(10,2) NOT NULL,
+    fecha            DATETIME      NOT NULL CONSTRAINT DFT_cuenta_fecha DEFAULT (GETDATE()),
+    id_corte         INT           NULL,   -- se llena cuando el gerente hace el corte de caja
+    CONSTRAINT PK_cuenta PRIMARY KEY (id_cuenta),
+    CONSTRAINT UQ_cuenta_orden UNIQUE (id_orden),
+    CONSTRAINT FK_cuenta_orden FOREIGN KEY (id_orden) REFERENCES pedidos.orden (id_orden),
+    CONSTRAINT FK_cuenta_corte FOREIGN KEY (id_corte) REFERENCES pedidos.corte_caja (id_corte),
+    CONSTRAINT CHK_cuenta_descuento CHECK (descuento_pct BETWEEN 0 AND 10),
+    CONSTRAINT CHK_cuenta_propina CHECK (propina_pct BETWEEN 0 AND 25)
+);
+
+CREATE TABLE pedidos.pago
+(
+    id_pago        INT           NOT NULL IDENTITY,
+    id_cuenta      INT           NOT NULL,
+    id_forma_pago  INT           NOT NULL,
+    monto          DECIMAL(10,2) NOT NULL,
+    recibido       DECIMAL(10,2) NULL,     -- solo efectivo
+    ultimos4       CHAR(4)       NULL,     -- solo tarjeta; nunca se guarda el número completo
+    fecha          DATETIME      NOT NULL CONSTRAINT DFT_pago_fecha DEFAULT (GETDATE()),
+    CONSTRAINT PK_pago PRIMARY KEY (id_pago),
+    CONSTRAINT FK_pago_cuenta FOREIGN KEY (id_cuenta) REFERENCES pedidos.cuenta (id_cuenta),
+    CONSTRAINT FK_pago_forma FOREIGN KEY (id_forma_pago) REFERENCES pedidos.forma_pago (id_forma_pago),
+    CONSTRAINT CHK_pago_monto CHECK (monto > 0)
+);
+
+CREATE TABLE pedidos.comprobante
+(
+    id_comprobante  INT          NOT NULL IDENTITY,
+    id_cuenta       INT          NOT NULL,
+    tipo            VARCHAR(10)  NOT NULL,
+    folio           VARCHAR(20)  NOT NULL,
+    rfc             VARCHAR(13)  NULL,     -- copia de los datos del cliente al emitir la factura
+    razon_social    VARCHAR(150) NULL,
+    uso_cfdi        VARCHAR(4)   NULL,
+    fecha           DATETIME     NOT NULL CONSTRAINT DFT_comprobante_fecha DEFAULT (GETDATE()),
+    CONSTRAINT PK_comprobante PRIMARY KEY (id_comprobante),
+    CONSTRAINT UQ_comprobante_folio UNIQUE (folio),
+    CONSTRAINT FK_comprobante_cuenta FOREIGN KEY (id_cuenta) REFERENCES pedidos.cuenta (id_cuenta),
+    CONSTRAINT CHK_comprobante_tipo CHECK (tipo IN ('recibo', 'factura'))
+);
+
+-- ============================================================
+-- ESQUEMA seguridad
+-- ============================================================
+
+-- Liga cada usuario de SQL Server (login) con la persona que lo usa
+CREATE TABLE seguridad.usuario
+(
+    id_usuario  INT         NOT NULL IDENTITY,
+    login_sql   VARCHAR(50) NOT NULL,      -- mismo nombre del LOGIN y del USER
+    rol         VARCHAR(10) NOT NULL,
+    id_gerente  INT         NULL,
+    id_mesero   INT         NULL,
+    id_cliente  INT         NULL,
+    activo      BIT         NOT NULL CONSTRAINT DFT_usuario_activo DEFAULT (1),
+    creado      DATETIME    NOT NULL CONSTRAINT DFT_usuario_creado DEFAULT (GETDATE()),
+    CONSTRAINT PK_usuario PRIMARY KEY (id_usuario),
+    CONSTRAINT UQ_usuario_login UNIQUE (login_sql),
+    CONSTRAINT FK_usuario_gerente FOREIGN KEY (id_gerente) REFERENCES personal.gerente (id_gerente),
+    CONSTRAINT FK_usuario_mesero FOREIGN KEY (id_mesero) REFERENCES personal.mesero (id_mesero),
+    CONSTRAINT FK_usuario_cliente FOREIGN KEY (id_cliente) REFERENCES reservaciones.cliente (id_cliente),
+    CONSTRAINT CHK_usuario_rol CHECK (rol IN ('admin', 'gerente', 'mesero', 'cliente'))
+);
+
+CREATE TABLE seguridad.bitacora_admin
+(
+    id_bitacora    INT          NOT NULL IDENTITY,
+    accion         VARCHAR(20)  NOT NULL,
+    detalle        VARCHAR(500) NOT NULL,
+    ejecutado_por  VARCHAR(50)  NOT NULL,
+    fecha          DATETIME     NOT NULL CONSTRAINT DFT_bitacora_fecha DEFAULT (GETDATE()),
+    CONSTRAINT PK_bitacora_admin PRIMARY KEY (id_bitacora)
+);
+GO
+
+-- ------------------------------------------------------------
+-- ÍNDICES (para las búsquedas más frecuentes)
+-- ------------------------------------------------------------
+CREATE NONCLUSTERED INDEX idx_nc_orden_mesa    ON pedidos.orden (id_mesa);
+CREATE NONCLUSTERED INDEX idx_nc_orden_mesero  ON pedidos.orden (id_mesero);
+CREATE NONCLUSTERED INDEX idx_nc_cuenta_corte  ON pedidos.cuenta (id_corte);
+CREATE NONCLUSTERED INDEX idx_nc_reserv_fecha  ON reservaciones.reservacion (fecha_hora);
+CREATE NONCLUSTERED INDEX idx_nc_platillo_menu ON menu.platillo (id_menu);
+GO
