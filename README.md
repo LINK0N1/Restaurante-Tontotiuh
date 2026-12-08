@@ -37,7 +37,7 @@ Cada persona entra con **su propio usuario de SQL Server** y ve solo lo que le c
 | `app/db.py` | Conexión a SQL Server. |
 | `app/permisos.py` | Los mismos GRANT de `05_usuarios.sql`; el administrador los usa al crear usuarios. |
 | `config.ejemplo.ini` | Servidor y base. Cópienlo como `config.ini` para cambiar la IP. |
-| `docs/esquema_bd.png` | Diagrama entidad-relación. |
+| `docs/esquema_bd.png` | Diagrama entidad-relación.. |
 
 ---
 
