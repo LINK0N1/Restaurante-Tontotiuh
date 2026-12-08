@@ -1,119 +1,180 @@
-# InsantServiceMTH
+# Restaurante Tontotiuh
 
-Sistema de pedidos y cuentas para restaurante, con base de datos en **SQL Server** e interfaz de escritorio en **Python** (CustomTkinter).
+Sistema de reservaciones, pedidos y cuentas para restaurante, con base de datos en **SQL Server** e interfaz de escritorio en **Python** (CustomTkinter).
 
-Cada tipo de usuario entra con su propio login de SQL Server y ve solo lo que le corresponde:
+Cada persona entra con **su propio usuario de SQL Server** y ve solo lo que le corresponde:
 
 | Rol | Qué hace |
 |---|---|
-| **Administrador** | Crea logins y usuarios, asigna roles, respalda y restaura la base de datos. |
-| **Gerente** | Administra meseros, sueldos, asistencias y permisos; aprueba menús y cambia precios; consulta reportes (corte del día, ventas por mesero, faltas). |
-| **Mesero** | Abre mesas de su zona, toma pedidos, cobra y emite el recibo. |
-| **Cliente** | Hace reservaciones, ordena, paga y pide recibo o factura. |
+| **Administrador** | Crea usuarios (LOGIN + USER + permisos), los habilita o deshabilita, cambia contraseñas, respalda y restaura la base. |
+| **Gerente** | Administra meseros, sueldos, asistencias y permisos; aprueba o desaprueba menús y cambia precios; ve reportes (quién vendió más y menos, platillos, faltas) y hace el corte de caja. |
+| **Mesero** | Ve las mesas de su zona, abre mesas (también las reservadas), toma la orden, cobra y entrega recibo o factura. Puede pedir permiso para faltar. |
+| **Cliente** | Reserva mesa, llega a su mesa, ordena, paga, ve sus recibos, pide factura y actualiza sus datos. |
 
-> **Estado:** la interfaz del mesero funciona con el script actual. El esquema de este README es el nuevo diseño (aprobado); el SQL que lo implementa está pendiente.
-
-## Requisitos
-
-- SQL Server (Express o superior) y el ODBC Driver 17 o 18 for SQL Server.
-- Python 3.10+ con:
-
-```bash
-pip install customtkinter pyodbc
+```
+ Mesero 1 ─┐
+ Mesero 2 ─┼──▶  Servidor de BD (SQL Server)  ◀── Gerente
+ Cliente  ─┘              ▲
+                     Administrador
 ```
 
-## Cómo ejecutar (versión actual)
-
-1. Ejecuta `Restaurante_Procedures.sql` en SQL Server Management Studio; crea la base, las tablas, los datos de prueba y los procedimientos.
-2. Revisa la sección `CONFIGURACIÓN` de `interfaz_mesero.py` (`SERVER`, `DATABASE` y el tipo de autenticación).
-3. Ejecuta:
-
-```bash
-python interfaz_mesero.py
-```
-
-4. Entra con el nombre de un mesero (`Leo`, `Amaury`, `Gigi`, `Lupita`, `Lionel`) y la clave de prueba `1234`.
+---
 
 ## Archivos
 
 | Archivo | Contenido |
 |---|---|
-| `interfaz_mesero.py` | Interfaz del mesero: mesas, pedidos, cobro y recibo. |
-| `Restaurante_Procedures.sql` | Base de datos actual: tablas, datos de prueba y procedimientos almacenados. |
-| `README.md` | Este documento, con el diseño del nuevo esquema. |
-| `docs/esquema_bd.png` | Diagrama entidad-relación del nuevo esquema. |
+| `sql/01_base_y_tablas.sql` | Crea la base `RestauranteTontotiuh`, los 5 esquemas y las 20 tablas. **Borra la base si ya existía.** |
+| `sql/02_datos.sql` | Datos de prueba: zonas, meseros, mesas, menú, clientes, ventas de días anteriores y dos mesas ocupadas. |
+| `sql/03_vistas.sql` | Vistas: estado de las mesas, menú aprobado y todos los reportes del gerente. |
+| `sql/04_procedimientos.sql` | Procedimientos almacenados que usa la interfaz (con transacciones COMMIT / ROLLBACK). |
+| `sql/05_usuarios.sql` | LOGIN, USER y GRANT de cada usuario de prueba. |
+| `sql/06_respaldo_y_restauracion.sql` | BACKUP y RESTORE a mano (lo mismo que hace el panel del administrador). |
+| `app/main.py` | Inicio de sesión; abre el panel según el rol. |
+| `app/panel_admin.py`, `panel_gerente.py`, `panel_mesero.py`, `panel_cliente.py` | Un panel por rol. |
+| `app/orden.py` | Pantalla de la orden (menú + “Tu orden” + cobro). La usan mesero y cliente. |
+| `app/ui.py` | Diseño compartido: colores, botones, tablas, recibo y diálogo de pago. |
+| `app/db.py` | Conexión a SQL Server. |
+| `app/permisos.py` | Los mismos GRANT de `05_usuarios.sql`; el administrador los usa al crear usuarios. |
+| `config.ejemplo.ini` | Servidor y base. Cópienlo como `config.ini` para cambiar la IP. |
+| `docs/esquema_bd.png` | Diagrama entidad-relación. |
 
 ---
 
-# Base `restaurante`: 20 tablas en 5 esquemas, un rol por tipo de usuario
+## Instalación
 
-Propuesta de esquema para pasar de la interfaz del mesero a un sistema con administrador, gerente, meseros y clientes. Cada esquema de SQL Server agrupa las tablas que un rol puede tocar, así los permisos se dan por esquema y no tabla por tabla.
+### 1. Preparar SQL Server (una sola vez)
+
+Sin esto ningún usuario con contraseña puede entrar (es el error *“No hay ningún proceso en el otro extremo de la canalización”*).
+
+1. **Servicio encendido:** `Windows + R` → `services.msc` → **SQL Server (MSSQLSERVER)** o **(SQLEXPRESS)** debe estar *En ejecución*.
+2. **Modo mixto:** en SSMS, clic derecho sobre el servidor → **Properties** → **Security** → **SQL Server and Windows Authentication mode** → OK.
+3. **Reiniciar el servicio** (clic derecho en el servidor → Restart). Sin reiniciar, el modo mixto no aplica.
+4. Para conectarse desde otras computadoras: en **SQL Server Configuration Manager** → *SQL Server Network Configuration* → *Protocols* → habilitar **TCP/IP**, reiniciar el servicio y abrir el puerto **1433** en el Firewall de Windows.
+
+Para revisar el modo: `SELECT SERVERPROPERTY('IsIntegratedSecurityOnly');` → **0** = mixto (bien), **1** = solo Windows.
+
+### 2. Crear la base
+
+En SSMS, conectado con **Windows Authentication**, ejecuten en orden:
+
+```
+sql/01_base_y_tablas.sql
+sql/02_datos.sql
+sql/03_vistas.sql
+sql/04_procedimientos.sql
+sql/05_usuarios.sql
+```
+
+### 3. Correr la interfaz
+
+```bash
+pip install -r requirements.txt
+python app/main.py
+```
+
+Requiere Python 3.10+ y el **ODBC Driver 17 o 18 for SQL Server**. Si SQL Server no está en la misma computadora (o es SQL Express), copien `config.ejemplo.ini` como `config.ini` y cambien `servidor` (por ejemplo `192.168.1.50` o `localhost\SQLEXPRESS`). `config.ini` no se sube al repo.
+
+### Usuarios de prueba
+
+Contraseña de todos: **`Tontotiuh2026*`**
+
+| Usuario | Rol | Persona |
+|---|---|---|
+| `admin` | Administrador | — |
+| `gerente` | Gerente | Rosa Hernández |
+| `lionel` | Mesero | Zona 1 (tiene la mesa 1 ocupada) |
+| `gigi` | Mesero | Zona 2 |
+| `leo` | Mesero | Zona 3 (tiene la mesa 11 ocupada) |
+| `lupita` | Mesero | Zona 4 |
+| `amaury` | Mesero | Terraza |
+| `ana` | Cliente | Tiene RFC: puede pedir factura |
+| `carlos` | Cliente | Tiene una reservación el 19/12 |
+| `sofia` | Cliente | Tiene una reservación el 24/12 |
+
+### Si no pueden iniciar sesión
+
+| Mensaje en la app | Qué revisar |
+|---|---|
+| El servidor rechazó la conexión… modo mixto | Pasos 2 y 3 de *Preparar SQL Server*. |
+| Usuario o contraseña incorrectos | Que se haya corrido `05_usuarios.sql`. |
+| No se pudo conectar a … | Que el servicio esté encendido y la IP de `config.ini` (y TCP/IP + firewall si es en red). |
+| Tu usuario está deshabilitado | El administrador lo habilita en *Usuarios*. |
+| Falta instalar el ODBC Driver | Instalar *ODBC Driver 18 for SQL Server*. |
+
+También se puede probar el usuario en SSMS: *Connect → Database Engine → SQL Server Authentication*.
+
+---
+
+# Esquema de base de datos
+
+20 tablas en 5 esquemas de SQL Server. Cada esquema agrupa las tablas de un sistema del pizarrón, y los permisos se dan por esquema o por procedimiento.
 
 **Colores por esquema:** gris `seguridad` · azul `personal` · ocre `menu` · verde `reservaciones` · vino `pedidos`
 N = muchos · 1 = uno · PK llave primaria · FK llave foránea · PF ambas
 
-**Secciones:** [Diagrama](#diagrama) · [Esquemas](#cinco-esquemas-mapeados-a-lo-del-pizarrón) · [Roles y permisos](#cada-rol-entra-con-su-propio-login-de-sql-server) · [Reportes](#los-reportes-del-gerente-son-vistas-no-tablas) · [Cambios](#qué-cambia-respecto-al-sql-actual) · [Por decidir](#por-decidir-antes-del-sql)
+![Diagrama entidad-relación de Restaurante Tontotiuh: 20 tablas en 5 esquemas](docs/esquema_bd.png)
 
-## Diagrama
+La orden es el centro: une mesa, mesero y, si se identificó, al cliente; de ella salen el detalle (con el precio congelado), la cuenta, los pagos y el comprobante; cada cuenta queda dentro de un corte de caja. Las FK de `seguridad.usuario` y las de auditoría hacia gerente (quién aprobó o cambió algo) se marcan en la columna y no con línea.
 
-![Diagrama entidad-relación de la base restaurante: 20 tablas en 5 esquemas](esquema_bd.png)
+## Esquemas
 
-La orden es el centro: une mesa, mesero y, si se identificó, al cliente; de ella salen el detalle (con el precio congelado), la cuenta, los pagos y el comprobante; cada cuenta queda dentro de un corte de caja. Las FK de `seguridad.usuario` y las de auditoría hacia gerente (quién aprobó o cambió algo) se marcan en la columna y no con línea, para no saturar el dibujo.
-
-## Cinco esquemas, mapeados a lo del pizarrón
-
-El pizarrón pide tres “esquemas de BD” (Reservaciones, Pedidos/Cuenta y BD Restaurant). El tercero se divide en dos para poder darle al gerente control total del menú sin abrirle la nómina a nadie más, y se agrega uno de seguridad para el administrador.
-
-| Esquema | Pizarrón | Tablas | Dueño / quién escribe |
+| Esquema | Pizarrón | Tablas | Quién escribe |
 |---|---|---|---|
 | `seguridad` | Usuarios creados en SQL Server | usuario, bitacora_admin | Administrador |
 | `personal` | BD Restaurant | gerente, zona, mesero, asistencia, historial_sueldo | Gerente |
 | `menu` | BD Restaurant | menu, platillo, historial_precio | Gerente |
-| `reservaciones` | Sistema de reservaciones | cliente, mesa, reservacion | Cliente (sus reservas), mesero (estado de mesa) |
+| `reservaciones` | Sistema de reservaciones | cliente, mesa, reservacion | Cliente (vía procedimientos) |
 | `pedidos` | Proyecto pedidos / cuenta | orden, detalle_orden, cuenta, pago, forma_pago, comprobante, corte_caja | Mesero y cliente (vía procedimientos); gerente hace el corte |
 
-## Cada rol entra con su propio login de SQL Server
+## Usuarios y permisos
 
-La app ya no compara contra la clave fija `1234`: intenta conectarse con el usuario y contraseña que se escriben, SQL Server los valida y, si falla, la app muestra el error (el cuadro “Mensajes de error” del pizarrón). Ya conectado, la app pregunta `IS_ROLEMEMBER('rol_gerente')` etc. y abre el panel que toca. Los roles solo reciben `EXECUTE` sobre procedimientos y `SELECT` sobre vistas, nunca acceso directo a escribir tablas, salvo el gerente en sus esquemas.
+Igual que el ejemplo de clase: **CREATE LOGIN** (servidor) → **CREATE USER** (base) → **GRANT** (permisos).
 
-| Rol | Nivel en SQL Server | Qué puede hacer | Qué no |
-|---|---|---|---|
-| **Administrador** | Login con roles de servidor `securityadmin` + `dbcreator` (o `sysadmin`) | Crear logins y usuarios, asignarlos a un rol, cambiar o deshabilitar contraseñas, hacer BACKUP y RESTORE de la base. Todo queda en `seguridad.bitacora_admin`. | No es parte del día a día del restaurante; su panel no muestra mesas ni ventas. |
-| **Gerente** | Login cuyo default y *única* base es `restaurante`; rol de BD `rol_gerente` | SELECT/INSERT/UPDATE en `personal` y `menu`: datos de meseros, sueldos, zonas, asistencias y permisos; aprobar o rechazar menús; cambiar precios. SELECT en las vistas de reportes y EXECUTE de `sp_corte_caja`. | No crea logins, no restaura, no ve otras bases, no modifica cuentas ya cobradas. |
-| **Mesero** | Rol de BD `rol_mesero` | Abrir mesa, agregar/quitar platillos, cobrar, emitir recibo; solo mesas de su zona (lo valida el procedimiento). | No ve sueldos, asistencias ni reportes; no cambia precios. |
-| **Cliente** | Rol de BD `rol_cliente` | Crear y cancelar sus reservaciones, ver el menú aprobado, ordenar, pagar, pedir recibo o factura (con sus datos fiscales). | Solo ve sus propias reservas y cuentas; nada de personal ni de otros clientes. |
+1. La app se conecta con el usuario y la contraseña que se escriben; **SQL Server** los valida.
+2. Ya conectada, llama `seguridad.sp_mi_usuario`, que con `USER_NAME()` busca al usuario en `seguridad.usuario` y regresa su rol y quién es. La app abre ese panel.
+3. Los procedimientos también usan `USER_NAME()`: un mesero solo toca mesas de su zona y un cliente solo sus órdenes y reservaciones, aunque alguien llame el procedimiento a mano.
 
-> **Nota:** RESTORE se ejecuta desde `master` y con la base sin conexiones (`SET SINGLE_USER`), así que el panel del administrador se conecta a `master`, no a `restaurante`.
-
-## Los reportes del gerente son vistas, no tablas
-
-Se calculan a partir de lo que ya se guarda, así nunca se desfasan. Solo el corte de caja se guarda en `corte_caja`: al cerrarlo, cada cuenta cobrada queda ligada a ese corte, así el total del día no cambia después.
-
-| Vista | Responde | Sale de |
+| Rol | Nivel en SQL Server | Permisos |
 |---|---|---|
-| `vw_estado_mesas` | Si cada mesa está libre, reservada u ocupada en este momento (la usan mesero y cliente) | mesa, orden, reservacion |
-| `vw_corte_dia` | Cuánto entró hoy en efectivo, tarjeta y propinas; cuántas órdenes | pago, cuenta, forma_pago |
-| `vw_ventas_mesero` | Quién vendió más y quién menos (por día, semana o mes), con ranking | orden, cuenta, mesero |
-| `vw_asistencia` | Quién faltó, quién llegó tarde, quién pidió permiso y si se aprobó | asistencia, mesero |
-| `vw_platillos_top` | Platillos más y menos vendidos | detalle_orden, platillo |
-| `vw_cambios_precio` | Historial de precios y quién los cambió | historial_precio, gerente |
+| **Administrador** | Login en el rol de servidor `sysadmin` (entra a la base como `dbo`) | Todo: crear logins y usuarios, BACKUP y RESTORE. Cada acción queda en `seguridad.bitacora_admin`. |
+| **Gerente** | Login con base por defecto `RestauranteTontotiuh` (no tiene usuario en otras bases) | `SELECT, INSERT, UPDATE` en `personal` y `menu`; `EXECUTE` de sus procedimientos; `SELECT` en `pedidos` y `reservaciones` (reportes); `EXECUTE` de `sp_corte_caja`. No modifica cuentas cobradas. |
+| **Mesero** | Usuario de la base | Solo `EXECUTE` de los procedimientos de mesas, órdenes, cobro y permisos, y `SELECT` del menú aprobado. No lee tablas directamente. |
+| **Cliente** | Usuario de la base | Solo `EXECUTE` de los procedimientos de reservaciones, su orden, cobro, consumos y datos, y `SELECT` del menú aprobado. |
 
-## Qué cambia respecto al SQL actual
+> RESTORE se ejecuta desde `master` y con la base en `SINGLE_USER`, por eso el panel del administrador abre una segunda conexión a `master` para respaldar y restaurar.
 
-- **El precio se congela en `detalle_orden.precio_unitario`.** Hoy el subtotal se calcula con el precio actual del platillo. Si el gerente sube un precio, las cuentas viejas cambiarían. Ahora se copia el precio al agregar el platillo.
-- **Sin datos que se puedan deducir de otra tabla.** Se quitó `mesero.id_gerente`: con una sola sucursal todos los meseros tienen el mismo gerente, así que la FK solo repetía ese dato (quién aprueba queda en asistencia e historiales). También se quitó `orden.id_reservacion`: la reservación ya guarda cliente y mesa, y al llegar el cliente solo cambia a “cumplida”. `orden.id_mesero` se queda porque una zona puede tener varios meseros y el reporte de ventas necesita saber quién atendió aunque luego se cambien las zonas. `precio_unitario` tampoco es redundante: es el precio del momento.
-- **El estado de la mesa se calcula, no se guarda.** `mesa.estado` repetía lo que ya dicen otras tablas: una mesa está ocupada si tiene una orden abierta y reservada si tiene una reservación confirmada para ahora. Guardarlo aparte permitía que se contradijeran (mesa “disponible” con orden abierta). Ahora lo da la vista `vw_estado_mesas`.
-- **`orden.id_mesa` reemplaza a `orden_mesa`.** Una orden pertenece a una sola mesa, así que basta una FK. La tabla puente sobra.
-- **Tabla `zona`.** La zona era texto repetido en mesero y mesa. Con la tabla, “la mesa es de la zona del mesero” es una FK, y `mesa.id_mesero` deja de hacer falta (el gerente reasigna zonas sin tocar mesas).
-- **`cliente` ahora es una persona.** Antes solo guardaba cuántos comensales había. Ahora tiene nombre, contacto y datos fiscales para factura; el número de personas pasa a `reservacion` (esperadas) y `orden` (las que llegaron).
-- **`cuenta` apunta a la orden (1:1) y `pago` reemplaza a `tiene`.** `pago` guarda monto, efectivo recibido y últimos 4 dígitos; permite dividir una cuenta entre efectivo y tarjeta. La cuenta guarda también el descuento, que hoy solo regresa el procedimiento.
-- **`comprobante`: recibo o factura.** Folio único y una copia de los datos fiscales del momento, para que cambiar el RFC del cliente no altere facturas emitidas.
-- **Aprobación de menú e historiales.** `menu.estado` controla qué ve el cliente; `historial_precio` e `historial_sueldo` guardan quién cambió qué y cuándo.
-- **El corte de caja “cierra” cuentas.** Al hacer el corte, el gerente marca todas las cuentas cobradas que aún no tienen corte con `cuenta.id_corte`. Los totales del corte son la suma exacta de esas cuentas, y una cuenta cobrada pasada la medianoche o corregida después no se mueve de corte.
-- **Asistencias y permisos.** Un registro por mesero y día (UQ `id_mesero, fecha`) con tipo, motivo y si el gerente aprobó el permiso.
+## Vistas (reportes)
 
-## Por decidir antes del SQL
+Se calculan con lo que ya está guardado, así nunca se desfasan. Solo el corte de caja se guarda: al cerrarlo, cada cuenta cobrada queda ligada a ese corte y el total del día ya no cambia.
 
-- [ ] **¿Un login de SQL Server por cliente?** Funciona para la demo, pero en un restaurante real serían miles de logins. Alternativa: un solo login `app_cliente` con `rol_cliente` y las cuentas de clientes en `seguridad.usuario`. Para la clase, propuesta: un login por cliente de prueba.
-- [ ] **¿Varias sucursales?** El diagrama de la libreta pone “sucursal” en gerente. Si hay más de una, falta una tabla `sucursal` y colgar de ella zonas, menús y al gerente; el mesero llega a su gerente por zona → sucursal, sin FK directa.
-- [ ] **¿El gerente también es mesero?** Se dejaron como tablas separadas, igual que en la libreta. Si comparten casi todo, se puede usar una tabla `empleado` con un campo de puesto.
+| Vista | Responde |
+|---|---|
+| `reservaciones.vw_estado_mesas` | Si cada mesa está libre, reservada hoy u ocupada |
+| `menu.vw_menu_aprobado` | Platillos que se pueden pedir (activos y de menús aprobados) |
+| `pedidos.vw_corte_dia` | Efectivo, tarjeta, propinas y órdenes cobradas sin corte |
+| `pedidos.vw_cortes` | Cortes de caja anteriores |
+| `personal.vw_ventas_mesero` / `vw_ventas_mesero_hoy` | Quién vendió más y quién menos (histórico y de hoy) |
+| `personal.vw_asistencia` / `vw_resumen_asistencia` | Quién faltó, llegó tarde o pidió permiso, y si se aprobó |
+| `menu.vw_platillos_vendidos` | Platillos más y menos vendidos |
+| `menu.vw_cambios_precio` / `personal.vw_cambios_sueldo` | Historial de precios y sueldos, y quién los cambió |
+
+## Procedimientos con transacción
+
+| Procedimiento | Qué protege el ROLLBACK |
+|---|---|
+| `pedidos.sp_abrir_mesa` | Si dos meseros abren la misma mesa al mismo tiempo, se deshace la segunda orden. |
+| `pedidos.sp_cobrar` | Cuenta + pago + recibo + orden pagada van juntos; si el pago no cuadra con el total, no se guarda nada. |
+| `pedidos.sp_corte_caja` | Si alguien cobra mientras se hace el corte, se deshace y se pide repetirlo. |
+| `personal.sp_guardar_mesero`, `menu.sp_guardar_platillo` | El cambio y su registro en el historial se guardan juntos. |
+
+## Decisiones de diseño
+
+- **El precio se congela en `detalle_orden.precio_unitario`.** Si el gerente cambia un precio, las cuentas viejas no cambian.
+- **El estado de la mesa se calcula, no se guarda.** Una mesa está ocupada si tiene una orden abierta y reservada si tiene una reservación para hoy (`vw_estado_mesas`).
+- **Sin datos que se puedan deducir de otra tabla.** No hay `mesero.id_gerente` (una sola sucursal) ni `orden.id_reservacion` (la reservación ya guarda cliente y mesa; al llegar el cliente pasa a “cumplida” y la orden queda a su nombre).
+- **Tabla `zona`.** La mesa y el mesero se relacionan por zona; el gerente reasigna zonas sin tocar mesas.
+- **`cliente` es una persona** con contacto y datos fiscales; el número de personas está en `reservacion` (esperadas) y `orden` (las que llegaron).
+- **`pago`** guarda monto, efectivo recibido y solo los últimos 4 dígitos de la tarjeta.
+- **`comprobante`**: recibo automático al cobrar; factura con folio propio y copia de los datos fiscales del momento.
+- **Una sola sucursal, gerente y mesero en tablas separadas, y un login de SQL Server por usuario** (también para los clientes de prueba).
