@@ -1,12 +1,12 @@
-# Esquema de base de datos — Restaurante Tontotiuh
+# Diccionario de datos — Restaurante Tontotiuh
 
-Diseño de la base `restaurante` (SQL Server) para el sistema con cuatro tipos de usuario: **administrador**, **gerente**, **mesero** y **cliente**.
+Diseño de la base `RestauranteTontotiuh` (SQL Server) para el sistema con cuatro tipos de usuario: **administrador**, **gerente**, **mesero** y **cliente**.
 
 - 20 tablas agrupadas en 5 esquemas de SQL Server.
-- Cada rol recibe permisos por esquema, no tabla por tabla.
+- Cada usuario recibe permisos (GRANT) por esquema o por procedimiento.
 - Los reportes del gerente son vistas; solo el corte de caja se guarda.
 
-> Estado: diseño aprobado, SQL pendiente.
+> Corresponde a los scripts de la carpeta `sql/` (01 a 06).
 
 ## Contenido
 
@@ -17,7 +17,7 @@ Diseño de la base `restaurante` (SQL Server) para el sistema con cuatro tipos d
 5. [Roles y permisos](#5-roles-y-permisos)
 6. [Vistas y reportes](#6-vistas-y-reportes)
 7. [Decisiones de diseño](#7-decisiones-de-diseño)
-8. [Pendientes por decidir](#8-pendientes-por-decidir)
+8. [Decisiones tomadas](#8-decisiones-tomadas)
 
 ---
 
@@ -44,7 +44,7 @@ erDiagram
     %% ---------- seguridad ----------
     usuario {
         int id_usuario PK
-        sysname login_sql UK
+        varchar login_sql UK
         varchar rol "admin | gerente | mesero | cliente"
         int id_gerente FK "NULL"
         int id_mesero FK "NULL"
@@ -54,9 +54,9 @@ erDiagram
     }
     bitacora_admin {
         int id_bitacora PK
-        varchar accion "LOGIN | RESTORE | BACKUP"
+        varchar accion "CREAR_USUARIO | RESPALDO | RESTAURACION | ..."
         varchar detalle
-        sysname ejecutado_por
+        varchar ejecutado_por
         datetime fecha
     }
 
@@ -261,7 +261,7 @@ Convenciones: **PK** llave primaria · **FK** llave foránea · **UQ** único ·
 | Columna | Tipo | Llave | Notas |
 |---|---|---|---|
 | id_usuario | INT | PK | |
-| login_sql | SYSNAME | UQ | Nombre del login en SQL Server |
+| login_sql | VARCHAR(50) | UQ | Mismo nombre del LOGIN y del USER en SQL Server |
 | rol | VARCHAR(10) | | `admin`, `gerente`, `mesero`, `cliente` |
 | id_gerente | INT | FK → `personal.gerente` | NULL |
 | id_mesero | INT | FK → `personal.mesero` | NULL |
@@ -269,16 +269,16 @@ Convenciones: **PK** llave primaria · **FK** llave foránea · **UQ** único ·
 | activo | BIT | | |
 | creado | DATETIME | | DEFAULT GETDATE() |
 
-Regla: según el `rol`, solo una de las tres FK va llena (CHECK).
+Según el `rol`, se llena la FK de su persona (`admin` no tiene ninguna).
 
 **`seguridad.bitacora_admin`**: registro de lo que hace el administrador.
 
 | Columna | Tipo | Llave | Notas |
 |---|---|---|---|
 | id_bitacora | INT | PK | |
-| accion | VARCHAR(20) | | `CREAR_LOGIN`, `CAMBIAR_ROL`, `BACKUP`, `RESTORE`, … |
+| accion | VARCHAR(20) | | `CREAR_USUARIO`, `HABILITAR`, `DESHABILITAR`, `CONTRASEÑA`, `RESPALDO`, `RESTAURACION` |
 | detalle | VARCHAR(500) | | |
-| ejecutado_por | SYSNAME | | DEFAULT SUSER_SNAME() |
+| ejecutado_por | VARCHAR(50) | | Login del administrador (lo llena la app) |
 | fecha | DATETIME | | DEFAULT GETDATE() |
 
 ### 3.2 `personal`
@@ -423,7 +423,7 @@ El estado (libre / reservada / ocupada) **no se guarda**: lo calcula `vw_estado_
 | estado | VARCHAR(10) | | `abierta`, `pagada`, `cancelada` |
 | fecha | DATETIME | | DEFAULT GETDATE() |
 
-Regla: solo una orden `abierta` por mesa (índice único filtrado `WHERE estado = 'abierta'`).
+Regla: solo una orden `abierta` por mesa. Lo valida `pedidos.sp_abrir_mesa`; si dos meseros la abren al mismo tiempo, hace ROLLBACK.
 
 **`pedidos.detalle_orden`**
 
@@ -525,28 +525,31 @@ Regla: solo una orden `abierta` por mesa (índice único filtrado `WHERE estado 
 
 ---
 
-## 5. Roles y permisos
+## 5. Usuarios y permisos
+
+Igual que el ejemplo de clase: **CREATE LOGIN** (servidor) → **CREATE USER** (base) → **GRANT** (permisos). Script: `sql/05_usuarios.sql`.
 
 ### Inicio de sesión
 
-1. La app intenta conectarse a SQL Server con el usuario y la contraseña escritos (ya no existe la clave fija `1234`).
+1. La app se conecta a SQL Server con el usuario y la contraseña escritos (ya no existe la clave fija `1234`).
 2. Si SQL Server rechaza la conexión, la app muestra el mensaje de error.
-3. Si conecta, consulta `IS_ROLEMEMBER('rol_gerente')`, `IS_ROLEMEMBER('rol_mesero')`, etc. y abre el panel que corresponde.
+3. Si conecta, llama `seguridad.sp_mi_usuario`, que con `USER_NAME()` busca al usuario en `seguridad.usuario` y regresa su rol y quién es. La app abre ese panel.
+4. Los procedimientos también usan `USER_NAME()`: un mesero solo toca mesas de su zona y un cliente solo sus órdenes y reservaciones.
 
 ### Matriz
 
 | Rol | Nivel en SQL Server | Puede | No puede |
 |---|---|---|---|
-| **Administrador** | Login con roles de servidor `securityadmin` + `dbcreator` (o `sysadmin`) | Crear logins y usuarios, asignar roles, cambiar o deshabilitar contraseñas, BACKUP y RESTORE. Todo se registra en `seguridad.bitacora_admin`. | Su panel no muestra la operación del restaurante. |
-| **Gerente** | Login cuya base por defecto y **única** es `restaurante`; rol de BD `rol_gerente` | SELECT / INSERT / UPDATE en `personal` y `menu` (meseros, sueldos, zonas, asistencias y permisos, aprobar menús, precios). SELECT en las vistas de reportes. EXECUTE de `sp_corte_caja`. | Crear logins, restaurar, entrar a otras bases, modificar cuentas cobradas. |
-| **Mesero** | Rol de BD `rol_mesero` | EXECUTE de los procedimientos de pedidos: abrir mesa, agregar o quitar platillos, cobrar, emitir recibo. Solo mesas de su zona (lo valida el procedimiento). | Ver sueldos, asistencias o reportes; cambiar precios. |
-| **Cliente** | Rol de BD `rol_cliente` | Crear y cancelar sus reservaciones, ver el menú aprobado, ordenar, pagar, pedir recibo o factura. | Ver datos de personal o de otros clientes. |
+| **Administrador** | Login en el rol de servidor `sysadmin` (entra a la base como `dbo`) | Crear logins y usuarios, habilitarlos o deshabilitarlos, cambiar contraseñas, BACKUP y RESTORE. Todo se registra en `seguridad.bitacora_admin`. | Su panel no muestra la operación del restaurante. |
+| **Gerente** | Login con base por defecto `RestauranteTontotiuh` (no tiene usuario en otras bases) | `SELECT, INSERT, UPDATE` y `EXECUTE` en `personal` y `menu` (meseros, sueldos, zonas, asistencias y permisos, aprobar menús, precios). `SELECT` en `pedidos` y `reservaciones` (reportes). `EXECUTE` de `sp_corte_caja`. | Crear logins, restaurar, entrar a otras bases, modificar cuentas cobradas. |
+| **Mesero** | Usuario de la base | `EXECUTE` de los procedimientos de mesas, órdenes, cobro, factura y permisos; `SELECT` de `menu.vw_menu_aprobado`. Solo mesas de su zona. | Leer tablas directamente, ver sueldos, asistencias o reportes, cambiar precios. |
+| **Cliente** | Usuario de la base | `EXECUTE` de los procedimientos de reservaciones, su orden, cobro, factura, consumos y datos; `SELECT` de `menu.vw_menu_aprobado`. | Ver datos de personal o de otros clientes. |
 
-Los roles mesero y cliente solo reciben `EXECUTE` sobre procedimientos y `SELECT` sobre vistas; nunca escriben directo en las tablas.
+Los permisos se dan directo a cada usuario con GRANT (no se usan roles de base de datos). La misma lista está en `app/permisos.py` para cuando el administrador crea un usuario desde la app.
 
 ### Restauración
 
-`RESTORE DATABASE` se ejecuta desde `master` y con la base sin otras conexiones (`ALTER DATABASE restaurante SET SINGLE_USER WITH ROLLBACK IMMEDIATE`). Por eso el panel del administrador se conecta a `master`, no a `restaurante`.
+`RESTORE DATABASE` se ejecuta desde `master` y con la base sin otras conexiones (`ALTER DATABASE RestauranteTontotiuh SET SINGLE_USER WITH ROLLBACK IMMEDIATE`). Por eso el panel del administrador abre una conexión a `master` para respaldar y restaurar. Script: `sql/06_respaldo_y_restauracion.sql`.
 
 ---
 
@@ -554,19 +557,24 @@ Los roles mesero y cliente solo reciben `EXECUTE` sobre procedimientos y `SELECT
 
 | Vista | Responde | Sale de |
 |---|---|---|
-| `vw_estado_mesas` | Si cada mesa está libre, reservada u ocupada ahora (la usan mesero y cliente) | mesa, orden, reservacion |
-| `vw_corte_dia` | Efectivo, tarjeta, propinas y número de órdenes del día | pago, cuenta, forma_pago |
-| `vw_ventas_mesero` | Quién vendió más y quién menos (día, semana o mes), con ranking | orden, cuenta, mesero |
-| `vw_asistencia` | Quién faltó, llegó tarde o pidió permiso, y si se aprobó | asistencia, mesero |
-| `vw_platillos_top` | Platillos más y menos vendidos | detalle_orden, platillo |
-| `vw_cambios_precio` | Historial de precios y quién los cambió | historial_precio, gerente |
+| `reservaciones.vw_estado_mesas` | Si cada mesa está libre, reservada hoy u ocupada | mesa, zona, orden, reservacion |
+| `menu.vw_menu_aprobado` | Platillos que se pueden pedir (activos y de menús aprobados) | platillo, menu |
+| `pedidos.vw_corte_dia` | Efectivo, tarjeta, propinas y órdenes cobradas que aún no tienen corte | pago, cuenta |
+| `pedidos.vw_cortes` | Cortes de caja anteriores | corte_caja, gerente |
+| `personal.vw_ventas_mesero` | Quién vendió más y quién menos (todo el historial) | mesero, orden, cuenta |
+| `personal.vw_ventas_mesero_hoy` | Lo mismo, solo lo cobrado hoy | mesero, orden, cuenta |
+| `personal.vw_asistencia` | Detalle de asistencias, faltas, retardos y permisos | asistencia, mesero |
+| `personal.vw_resumen_asistencia` | Conteo por mesero: asistencias, retardos, faltas y permisos | asistencia, mesero |
+| `menu.vw_platillos_vendidos` | Platillos más y menos vendidos | detalle_orden, orden, platillo |
+| `menu.vw_cambios_precio` | Historial de precios y quién los cambió | historial_precio, platillo, gerente |
+| `personal.vw_cambios_sueldo` | Historial de sueldos y quién los cambió | historial_sueldo, mesero, gerente |
 
-**Corte de caja:** `sp_corte_caja` crea el registro en `corte_caja` y marca con su `id_corte` todas las cuentas cobradas que aún no tienen corte. Los totales salen de esas cuentas, así que el corte no cambia después.
+**Corte de caja:** `pedidos.sp_corte_caja` crea el registro en `corte_caja` y marca con su `id_corte` todas las cuentas cobradas que aún no tienen corte. Los totales salen de esas cuentas, así que el corte no cambia después.
 
 **Estado de una mesa** (`vw_estado_mesas`):
 - `ocupada` si tiene una orden con `estado = 'abierta'`.
-- `reservada` si tiene una reservación `confirmada` cercana a la hora actual.
-- `disponible` en cualquier otro caso.
+- `reservada` si tiene una reservación `pendiente` o `confirmada` para hoy.
+- `libre` en cualquier otro caso.
 
 ---
 
@@ -605,8 +613,8 @@ Lo que parece repetido pero se queda:
 
 ---
 
-## 8. Pendientes por decidir
+## 8. Decisiones tomadas
 
-- [ ] **Login por cliente:** ¿un login de SQL Server por cada cliente (sirve para la demo) o un solo login `app_cliente` compartido por la app, con las cuentas en `seguridad.usuario`?
-- [ ] **Sucursales:** si hay más de una, agregar `sucursal` y colgar de ella zonas, menús y gerente.
-- [ ] **Gerente y mesero:** se dejaron como tablas separadas (como en el diagrama de la libreta). Si comparten casi todo, se pueden unir en `empleado` con un campo `puesto`.
+- **Una sola sucursal:** no hay tabla `sucursal`; el gerente guarda su sucursal como texto.
+- **Gerente y mesero en tablas separadas**, como en el diagrama de la libreta.
+- **Un login de SQL Server por usuario**, también para los clientes de prueba (`ana`, `carlos`, `sofia`).
